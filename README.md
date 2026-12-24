@@ -8,7 +8,7 @@ LASTCNV consists of three independent modules:
 2. **LASTCNV-genotype:** CNV genotyping based on identified alleles in a population.
 3. **LASTCNV-QC:** Reference-based quality control using sequence self-alignment.
 
-## Examples of CNV Duplications
+## Examples of CNV (Duplication)
 
 LASTCNV supports the genotyping of tandem and interspersed duplications from long-read sequencing data.
 
