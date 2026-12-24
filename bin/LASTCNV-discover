@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ============================================================
+# LASTCNV-discover
+#
+# CNV discovery workflow:
+#   Step 1: BAM processing and LASTZ alignment
+#   Step 2: Read processing and coverage filtering
+#   Step 3: Allele calling
+#   Step 4: QC visualization
+#
+# Directory structure:
+#   LASTCNV/
+#     bin/LASTCNV-discover
+#     LASTCNV-discover/process_bam.sh
+#     LASTCNV-discover/process_reads.py
+#     LASTCNV-discover/call_alleles.py
+#     LASTCNV-discover/plot_qc.R
+# ============================================================
+
+usage() {
+    cat <<EOF
+Usage:
+  LASTCNV-discover -b BAM_LIST -p SV_POSITIONS -r REFERENCE -C MIN_COVERAGE
+
+Required arguments:
+  -b FILE    Text file containing BAM paths
+  -p FILE    Text file containing SV positions
+  -r FILE    Reference genome FASTA
+
+Optional:
+  -C INT    Minimum duplication coverage within a single alignment required to count as one copy (default: 80)
+  -h         Show this help
+
+Example:
+  LASTCNV-discover \\
+      -b list_bam.txt \\
+      -p NV_corrected_position \\
+      -r reference.fa \\
+
+Outputs:
+  lastz_output.txt
+  p_count_table.txt
+  alleles_list.txt
+  QC_read.txt
+  all_plots.pdf
+EOF
+}
+
+# ============================================================
+# 1. Parse arguments
+# ============================================================
+
+BAM_LIST=""
+SV_POS=""
+REFERENCE=""
+COVERAGE=80
+
+while getopts ":b:p:r:C:h" opt; do
+    case "$opt" in
+        b) BAM_LIST="$OPTARG" ;;
+        p) SV_POS="$OPTARG" ;;
+        r) REFERENCE="$OPTARG" ;;
+        C) COVERAGE="$OPTARG" ;;
+
+        h)
+            usage
+            exit 0
+            ;;
+
+        :)
+            echo "ERROR: Missing argument for -$OPTARG" >&2
+            usage
+            exit 1
+            ;;
+
+        \?)
+            echo "ERROR: Unknown option -$OPTARG" >&2
+            usage
+            exit 1
+            ;;
+    esac
+done
+
+# ============================================================
+# 2. Validate arguments
+# ============================================================
+
+if [[ -z "$BAM_LIST" ||
+      -z "$SV_POS" ||
+      -z "$REFERENCE" ]]; then
+
+    echo "ERROR: Arguments -b, -p, -r and -C are required." >&2
+    usage
+    exit 1
+fi
+
+# Check input files
+for file in "$BAM_LIST" "$SV_POS" "$REFERENCE"; do
+    if [[ ! -f "$file" ]]; then
+        echo "ERROR: Input file not found: $file" >&2
+        exit 1
+    fi
+done
+
+# Check coverage
+if [[ ! "$COVERAGE" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: -C must be a non-negative integer." >&2
+    exit 1
+fi
+
+# ============================================================
+# 3. Locate LASTCNV scripts
+# ============================================================
+
+# Directory containing this executable
+BIN_DIR="$(
+    cd "$(dirname "${BASH_SOURCE[0]}")" && pwd
+)"
+
+# Directory containing the four processing scripts
+SCRIPT_DIR="$BIN_DIR/../LASTCNV-discover"
+
+if [[ ! -d "$SCRIPT_DIR" ]]; then
+    echo "ERROR: LASTCNV-discover directory not found." >&2
+    echo "Expected: $SCRIPT_DIR" >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(cd "$SCRIPT_DIR" && pwd)"
+
+# Check all four scripts
+for script in \
+    process_bam.sh \
+    process_reads.py \
+    call_alleles.py \
+    plot_qc.R
+do
+    if [[ ! -f "$SCRIPT_DIR/$script" ]]; then
+        echo "ERROR: Missing script: $SCRIPT_DIR/$script" >&2
+        exit 1
+    fi
+done
+
+# ============================================================
+# 4. Check software dependencies
+# ============================================================
+
+for program in bash python3 Rscript lastz samtools; do
+    if ! command -v "$program" >/dev/null 2>&1; then
+        echo "ERROR: Required program not found: $program" >&2
+        exit 1
+    fi
+done
+
+# ============================================================
+# 5. Print configuration
+# ============================================================
+
+echo
+echo "============================================================"
+echo "                      LASTCNV-discover"
+echo "============================================================"
+echo "BAM list          : $BAM_LIST"
+echo "SV positions      : $SV_POS"
+echo "Reference genome  : $REFERENCE"
+echo "Minimum coverage  : $COVERAGE"
+echo "Working directory : $PWD"
+echo "Script directory  : $SCRIPT_DIR"
+echo "============================================================"
+
+# ============================================================
+# STEP 1: BAM processing and LASTZ alignment
+# ============================================================
+
+echo
+echo "============================================================"
+echo "[STEP 1/4] BAM processing and LASTZ alignment"
+echo "============================================================"
+
+bash "$SCRIPT_DIR/process_bam.sh" \
+    -b "$BAM_LIST" \
+    -p "$SV_POS" \
+    -r "$REFERENCE"
+
+echo "[STEP 1/4] Completed."
+
+# ============================================================
+# STEP 2: Read processing
+# ============================================================
+
+echo
+echo "============================================================"
+echo "[STEP 2/4] Read processing"
+echo "============================================================"
+
+python3 "$SCRIPT_DIR/process_reads.py" \
+    -C "$COVERAGE"
+
+# Verify outputs
+for file in lastz_output.txt p_count_table.txt; do
+    if [[ ! -f "$file" ]]; then
+        echo "ERROR: Step 2 did not produce $file" >&2
+        exit 1
+    fi
+done
+
+echo "[STEP 2/4] Completed."
+
+# ============================================================
+# STEP 3: Allele calling
+# ============================================================
+
+echo
+echo "============================================================"
+echo "[STEP 3/4] Allele calling"
+echo "============================================================"
+
+python3 "$SCRIPT_DIR/call_alleles.py" \
+    p_count_table.txt \
+    lastz_output.txt
+
+# Verify outputs
+for file in alleles_list.txt QC_read.txt; do
+    if [[ ! -f "$file" ]]; then
+        echo "ERROR: Step 3 did not produce $file" >&2
+        exit 1
+    fi
+done
+
+echo "[STEP 3/4] Completed."
+
+# ============================================================
+# STEP 4: QC visualization
+# ============================================================
+
+echo
+echo "============================================================"
+echo "[STEP 4/4] QC visualization"
+echo "============================================================"
+
+Rscript "$SCRIPT_DIR/plot_qc.R"
+
+if [[ ! -f all_plots.pdf ]]; then
+    echo "ERROR: Step 4 did not produce all_plots.pdf" >&2
+    exit 1
+fi
+
+echo "[STEP 4/4] Completed."
+
+# ============================================================
+# Finished
+# ============================================================
+
+echo
+echo "============================================================"
+echo "           LASTCNV-discover completed successfully"
+echo "============================================================"
+echo
+echo "Output directory: $PWD"
+echo
+echo "Generated files:"
+echo "  lastz_output.txt"
+echo "  p_count_table.txt"
+echo "  alleles_list.txt"
+echo "  QC_read.txt"
+echo "  all_plots.pdf"
+echo
+echo "============================================================"

@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ============================================================
+# LASTCNV-QC
+#
+# Step 1: Generate artificial reference sequences and
+#         perform LASTZ self-alignment.
+#
+# Step 2: Classify STR/VNTR regions, correct SV positions,
+#         and generate QC plots.
+#
+# All outputs are saved in:
+#   <working_directory>/Ref_QC/
+#
+# Directory structure:
+#   LASTCNV/
+#     bin/LASTCNV-QC
+#     LASTCNV-QC/QC_ref.sh
+#     LASTCNV-QC/SV_self_alignment_plot.R
+# ============================================================
+
+
+# ============================================================
+# 1. Help message
+# ============================================================
+
+usage() {
+    cat <<EOF
+Usage:
+  LASTCNV-QC -p POSITIONS -r REFERENCE [-x COPIES] [-m MIN_ALIGNMENT]
+
+Required arguments:
+  -p FILE    Input SV positions file containing one column.
+             Format: chr_start_end
+
+  -r FILE    Reference genome FASTA file.
+
+Optional arguments:
+  -x INT     Number of tandem copies used to generate
+             the artificial reference sequence.
+             Default: 3
+
+  -m INT     Minimum alignment threshold for classifying
+             an SV as STR/VNTR.
+             Default: 30 when -x 3.
+             Otherwise, the R script determines the default.
+
+  -h         Show this help message.
+
+Dependencies:
+  bash
+  Rscript
+  samtools
+  lastz
+
+Examples:
+
+  Default parameters:
+    LASTCNV-QC -p test_SV.txt -r reference.fa
+
+  Custom parameters:
+    LASTCNV-QC -p test_SV.txt -r reference.fa -x 5 -m 50
+
+Output directory:
+  ./Ref_QC/
+
+Output files:
+  Ref_QC/SV_self_alignment.txt
+  Ref_QC/SV_corrected_position.txt
+  Ref_QC/SV_self_alignment_plots.pdf
+
+Additional outputs:
+  Individual SV FASTA and LASTZ files inside Ref_QC/
+EOF
+}
+
+
+# ============================================================
+# 2. Parse arguments
+# ============================================================
+
+POSITIONS=""
+REFERENCE=""
+COPIES=3
+MIN_ALIGNMENT=""
+
+while getopts ":p:r:x:m:h" opt; do
+    case "$opt" in
+
+        p)
+            POSITIONS="$OPTARG"
+            ;;
+
+        r)
+            REFERENCE="$OPTARG"
+            ;;
+
+        x)
+            COPIES="$OPTARG"
+            ;;
+
+        m)
+            MIN_ALIGNMENT="$OPTARG"
+            ;;
+
+        h)
+            usage
+            exit 0
+            ;;
+
+        :)
+            echo "ERROR: Missing argument for -$OPTARG" >&2
+            usage
+            exit 1
+            ;;
+
+        \?)
+            echo "ERROR: Unknown option -$OPTARG" >&2
+            usage
+            exit 1
+            ;;
+
+    esac
+done
+
+
+# ============================================================
+# 3. Validate required arguments
+# ============================================================
+
+if [[ -z "$POSITIONS" || -z "$REFERENCE" ]]; then
+    echo "ERROR: Arguments -p and -r are required." >&2
+    usage
+    exit 1
+fi
+
+# Check input files
+for file in "$POSITIONS" "$REFERENCE"; do
+    if [[ ! -f "$file" ]]; then
+        echo "ERROR: Input file not found: $file" >&2
+        exit 1
+    fi
+done
+
+
+# ============================================================
+# 4. Validate numerical parameters
+# ============================================================
+
+# -x must be a positive integer
+if [[ ! "$COPIES" =~ ^[0-9]+$ ]] || (( 10#$COPIES < 1 )); then
+    echo "ERROR: -x must be a positive integer." >&2
+    exit 1
+fi
+
+# -m must be a non-negative integer if provided
+if [[ -n "$MIN_ALIGNMENT" ]]; then
+
+    if [[ ! "$MIN_ALIGNMENT" =~ ^[0-9]+$ ]]; then
+        echo "ERROR: -m must be a non-negative integer." >&2
+        exit 1
+    fi
+
+fi
+
+
+# ============================================================
+# 5. Convert input paths to absolute paths
+# ============================================================
+
+POSITIONS="$(realpath "$POSITIONS")"
+REFERENCE="$(realpath "$REFERENCE")"
+
+
+# ============================================================
+# 6. Locate LASTCNV-QC scripts
+# ============================================================
+
+# Directory containing the executable
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Directory containing the QC scripts
+SCRIPT_DIR="$BIN_DIR/../LASTCNV-QC"
+
+if [[ ! -d "$SCRIPT_DIR" ]]; then
+    echo "ERROR: LASTCNV-QC script directory not found." >&2
+    echo "Expected: $SCRIPT_DIR" >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(cd "$SCRIPT_DIR" && pwd)"
+
+# Check required scripts
+for script in QC_ref.sh SV_self_alignment_plot.R; do
+
+    if [[ ! -f "$SCRIPT_DIR/$script" ]]; then
+        echo "ERROR: Missing script: $SCRIPT_DIR/$script" >&2
+        exit 1
+    fi
+
+done
+
+
+# ============================================================
+# 7. Check software dependencies
+# ============================================================
+
+for program in bash Rscript samtools lastz; do
+
+    if ! command -v "$program" >/dev/null 2>&1; then
+        echo "ERROR: Required program not found: $program" >&2
+        exit 1
+    fi
+
+done
+
+
+# ============================================================
+# 8. Set output directory
+# ============================================================
+
+WORK_DIR="$PWD"
+OUTPUT_DIR="$WORK_DIR/Ref_QC"
+
+mkdir -p "$OUTPUT_DIR"
+
+
+# ============================================================
+# 9. Print configuration
+# ============================================================
+
+echo
+echo "============================================================"
+echo "                       LASTCNV-QC"
+echo "============================================================"
+echo "SV positions       : $POSITIONS"
+echo "Reference genome   : $REFERENCE"
+echo "Tandem copies      : $COPIES"
+echo "Minimum alignment  : ${MIN_ALIGNMENT:-R script default}"
+echo "Working directory  : $WORK_DIR"
+echo "Output directory   : $OUTPUT_DIR"
+echo "Script directory   : $SCRIPT_DIR"
+echo "============================================================"
+
+
+# ============================================================
+# 10. Change to output directory
+# ============================================================
+
+cd "$OUTPUT_DIR"
+
+
+# ============================================================
+# STEP 1: Generate artificial reference and run LASTZ
+# ============================================================
+
+echo
+echo "============================================================"
+echo "[STEP 1/2] Reference self-alignment"
+echo "============================================================"
+
+bash "$SCRIPT_DIR/QC_ref.sh" \
+    -p "$POSITIONS" \
+    -r "$REFERENCE" \
+    -x "$COPIES"
+
+# Check Step 1 output
+if [[ ! -f SV_self_alignment.txt ]]; then
+    echo "ERROR: Step 1 did not produce SV_self_alignment.txt" >&2
+    exit 1
+fi
+
+echo "[STEP 1/2] Completed."
+
+
+# ============================================================
+# STEP 2: STR/VNTR classification and QC visualization
+# ============================================================
+
+echo
+echo "============================================================"
+echo "[STEP 2/2] STR/VNTR classification and QC plots"
+echo "============================================================"
+
+# Pass the same -x value to the R script.
+# Pass -m only when explicitly specified.
+
+if [[ -n "$MIN_ALIGNMENT" ]]; then
+
+    Rscript "$SCRIPT_DIR/SV_self_alignment_plot.R" \
+        -x "$COPIES" \
+        -m "$MIN_ALIGNMENT"
+
+else
+
+    Rscript "$SCRIPT_DIR/SV_self_alignment_plot.R" \
+        -x "$COPIES"
+
+fi
+
+
+# Check Step 2 outputs
+for file in \
+    SV_corrected_position.txt \
+    SV_self_alignment_plots.pdf
+do
+
+    if [[ ! -f "$file" ]]; then
+        echo "ERROR: Step 2 did not produce $file" >&2
+        exit 1
+    fi
+
+done
+
+echo "[STEP 2/2] Completed."
+
+
+# ============================================================
+# 11. Finished
+# ============================================================
+
+echo
+echo "============================================================"
+echo "             LASTCNV-QC completed successfully"
+echo "============================================================"
+echo
+echo "Output directory:"
+echo "  $OUTPUT_DIR"
+echo
+echo "Generated files:"
+echo "  $OUTPUT_DIR/SV_self_alignment.txt"
+echo "  $OUTPUT_DIR/SV_corrected_position.txt"
+echo "  $OUTPUT_DIR/SV_self_alignment_plots.pdf"
+echo
+echo "Additional outputs:"
+echo "  Individual SV FASTA and LASTZ files in $OUTPUT_DIR"
+echo
+echo "============================================================"

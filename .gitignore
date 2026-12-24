@@ -1,0 +1,46 @@
+# BAM files
+*.bam
+*.bai
+*.cram
+*.crai
+
+# Reference genome
+*.fa
+*.fasta
+*.fai
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
+
+# Temporary files
+*.tmp
+*.log
+
+# LASTCNV-discover outputs
+lastz_output.txt
+p_count_table.txt
+alleles_list.txt
+QC_read.txt
+all_plots.pdf
+
+# LASTCNV-genotype outputs
+genotype.txt
+flag_summary_per_animal.txt
+flag_summary_per_SV.txt
+
+# LASTCNV-QC outputs
+Ref_QC/
+SV_self_alignment.txt
+SV_corrected_position.txt
+SV_self_alignment_plots.pdf
+
+# Editor files
+*~
+.DS_Store

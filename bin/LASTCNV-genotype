@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ============================================================
+# LASTCNV-genotype
+#
+# Genotype CNV alleles using genotype.py
+#
+# Directory structure:
+#   LASTCNV/
+#     bin/LASTCNV-genotype
+#     LASTCNV-genotype/genotype.py
+# ============================================================
+
+usage() {
+    cat <<EOF
+Usage:
+  LASTCNV-genotype -a ALLELES [-n MIN_READS]
+
+Required arguments:
+  -a FILE    Input allele file containing two columns:
+               POS      SV position in chr_start_end format
+               alleles  All available alleles in population for the corresponding CNV
+
+Optional arguments:
+  -n INT     Minimum number of reads required to flag
+             a homozygous genotype as HIGH. Genotypes with fewer reads are flagged as LOW.
+  -h         Show this help
+
+Example:
+  LASTCNV-genotype -a alleles_list.txt
+
+Example with minimum reads:
+  LASTCNV-genotype -a alleles_list.txt -n 5
+
+Output files:
+  genotype.txt
+  flag_summary_per_animal.txt
+  flag_summary_per_SV.txt
+EOF
+}
+
+# ============================================================
+# 1. Parse arguments
+# ============================================================
+
+ALLELES=""
+MIN_READS=""
+
+while getopts ":a:n:h" opt; do
+    case "$opt" in
+        a)
+            ALLELES="$OPTARG"
+            ;;
+        n)
+            MIN_READS="$OPTARG"
+            ;;
+        h)
+            usage
+            exit 0
+            ;;
+        :)
+            echo "ERROR: Missing argument for -$OPTARG" >&2
+            usage
+            exit 1
+            ;;
+        \?)
+            echo "ERROR: Unknown option -$OPTARG" >&2
+            usage
+            exit 1
+            ;;
+    esac
+done
+
+# ============================================================
+# 2. Validate arguments
+# ============================================================
+
+if [[ -z "$ALLELES" ]]; then
+    echo "ERROR: Argument -a is required." >&2
+    usage
+    exit 1
+fi
+
+if [[ ! -f "$ALLELES" ]]; then
+    echo "ERROR: Allele file not found: $ALLELES" >&2
+    exit 1
+fi
+
+# Validate minimum reads if provided
+if [[ -n "$MIN_READS" ]]; then
+    if [[ ! "$MIN_READS" =~ ^[0-9]+$ ]]; then
+        echo "ERROR: -n must be a non-negative integer." >&2
+        exit 1
+    fi
+fi
+
+# ============================================================
+# 3. Locate genotype.py
+# ============================================================
+
+BIN_DIR="$(
+    cd "$(dirname "${BASH_SOURCE[0]}")" && pwd
+)"
+
+SCRIPT_DIR="$BIN_DIR/../LASTCNV-genotype"
+
+if [[ ! -d "$SCRIPT_DIR" ]]; then
+    echo "ERROR: LASTCNV-genotype directory not found." >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(cd "$SCRIPT_DIR" && pwd)"
+
+GENOTYPE_SCRIPT="$SCRIPT_DIR/genotype.py"
+
+if [[ ! -f "$GENOTYPE_SCRIPT" ]]; then
+    echo "ERROR: Missing script: $GENOTYPE_SCRIPT" >&2
+    exit 1
+fi
+
+# ============================================================
+# 4. Check dependencies
+# ============================================================
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: Python 3 not found." >&2
+    exit 1
+fi
+
+# ============================================================
+# 5. Print configuration
+# ============================================================
+
+echo
+echo "============================================================"
+echo "                      LASTCNV-genotype"
+echo "============================================================"
+echo "Allele file       : $ALLELES"
+echo "Minimum reads     : ${MIN_READS:-genotype.py default}"
+echo "Working directory : $PWD"
+echo "Script directory  : $SCRIPT_DIR"
+echo "============================================================"
+
+# ============================================================
+# 6. Run genotyping
+# ============================================================
+
+echo
+echo "[STEP 1/1] CNV genotyping"
+echo
+
+if [[ -n "$MIN_READS" ]]; then
+
+    python3 "$GENOTYPE_SCRIPT" \
+        -a "$ALLELES" \
+        -n "$MIN_READS"
+
+else
+
+    python3 "$GENOTYPE_SCRIPT" \
+        -a "$ALLELES"
+
+fi
+
+# ============================================================
+# 7. Check output files
+# ============================================================
+
+for file in \
+    genotype.txt \
+    flag_summary_per_animal.txt \
+    flag_summary_per_SV.txt
+do
+    if [[ ! -f "$file" ]]; then
+        echo "ERROR: Expected output not found: $file" >&2
+        exit 1
+    fi
+done
+
+# ============================================================
+# 8. Finished
+# ============================================================
+
+echo
+echo "============================================================"
+echo "           LASTCNV-genotype completed successfully"
+echo "============================================================"
+echo
+echo "Output directory: $PWD"
+echo
+echo "Generated files:"
+echo "  genotype.txt"
+echo "  flag_summary_per_animal.txt"
+echo "  flag_summary_per_SV.txt"
+echo
+echo "============================================================"
