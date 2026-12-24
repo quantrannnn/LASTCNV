@@ -69,7 +69,7 @@ LASTCNV provides three independent modules for allele discovery, genotyping, and
 
 ### Allele Discovery
 
-Discover CNV alleles from BAM files:
+Discover CNV alleles in whole population from BAM files:
 
 ```bash
 LASTCNV-discover -b list_bam.txt -p CNV_corrected_position.txt -r reference.fa
@@ -81,7 +81,7 @@ Use `-C` to specify the minimum duplication coverage within a single alignment r
 
 ### CNV Genotyping
 
-Genotype CNVs using a list of available alleles in population for each SV:
+Genotype CNVs using a list of available alleles in population for each CNV:
 
 ```bash
 LASTCNV-genotype -a alleles_list.txt
@@ -93,7 +93,7 @@ Use `-n` to specify the minimum number of supporting reads required to flag a ho
 
 ### Reference Quality Control
 
-Perform reference sequence self-alignment. Some duplications already contain more than one copy in the reference sequence, while others represent long expansions of STRs/VNTRs. This module visualizes self-alignment and corrects the position of one copy.
+Perform reference sequence self-alignment. Some duplications already contain more than one copy in the reference sequence, while others represent long expansions of STRs/VNTRs. This module visualizes self-alignment and corrects the position of one copy. For genome-wide duplication analysis, run LASTCNV-QC before LASTCNV-discover to identify and filter out STR/VNTR regions and obtain corrected duplication coordinates.
 
 ```bash
 LASTCNV-QC -p list_SV.txt -r reference.fa
