@@ -413,9 +413,9 @@ def create_population_table(df):
         sv_type = (
             "NA"
             if pd.isna(median)
-            else "IR"
+            else "ID"
             if median > 50
-            else "TR"
+            else "TD"
         )
 
         allele_count = ", ".join(
