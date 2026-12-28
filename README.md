@@ -2,6 +2,10 @@
 
 LASTCNV is designed for genotyping of multiallelic copy number variations (or duplications) from long-read data, using CNV positions identified by other structural variant calling tools, such as [Sniffles2](https://github.com/fritzsedlazeck/Sniffles).
 
+![LASTCNV_workflow](images/LASTCNV_workflow.png)
+
+**Figure 1.** LASTCNV workflow.
+
 LASTCNV consists of three independent modules:
 
 1. **LASTCNV-discover:** CNV allele discovery using BAM files and LASTZ sequence alignment.
@@ -10,19 +14,19 @@ LASTCNV consists of three independent modules:
 
 ## Examples of CNV (Duplication)
 
-LASTCNV supports the genotyping of tandem and interspersed duplications from long-read sequencing data.
+LASTCNV classifies duplications as tandem or interspersed based on the overlap between copies. By default, duplications with an overlap greater than 50 bp are classified as interspersed.
 
 ### 1. Tandem Duplication
 
 ![Tandem Duplication](images/Tandem_duplication.png)
 
-**Figure 1.** Example of a tandem duplication.
+**Figure 2.** Example of a tandem duplication.
 
 ### 2. Interspersed Duplication
 
 ![Interspersed Duplication](images/Interspersed_duplication.png)
 
-**Figure 2.** Example of an interspersed duplication.
+**Figure 3.** Example of an interspersed duplication.
 
 \---
 
